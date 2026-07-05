@@ -13,9 +13,9 @@ rm -f cmdline-tools.zip
 
 # Accept licenses and install build tools
 CMD_TOOLS=$PWD/cmdline-tools/bin
-BUILD_TOOLS=$PWD/build-tools/35.0.0
+BUILD_TOOLS=$PWD/build-tools/36.0.0
 yes | $CMD_TOOLS/sdkmanager --licenses --sdk_root=$PWD
-yes | $CMD_TOOLS/sdkmanager "build-tools;35.0.0" --sdk_root=$PWD
+yes | $CMD_TOOLS/sdkmanager "platforms;android-36" "build-tools;36.0.0" --sdk_root=$PWD
 
 # Export paths
 echo "CMD_TOOLS=$CMD_TOOLS" >> $GITHUB_ENV
