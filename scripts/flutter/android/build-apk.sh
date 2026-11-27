@@ -3,6 +3,8 @@
 # $1 = path to the repo
 # $2 = flavor
 # $3 = main file name
+# $4 = build name
+# $5 = build number
 
 # Check if the first argument (path to repo) is provided
 if [ -z "$1" ]; then
@@ -28,5 +30,7 @@ flutter pub get
 echo "Building APK..."
 echo "Flavor: $2"
 echo "Main file: $3"
+echo "Build name: $4"
+echo "Build number: $5"
 
-flutter build apk --flavor "$2" -t "lib/$3" --split-per-abi
+flutter build apk --release --flavor "$2" -t "lib/$3" --build-name "$4" --build-number "$5" --split-per-abi

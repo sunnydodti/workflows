@@ -1,0 +1,99 @@
+# Example: Android Stable Release Workflow
+# Place this in your app repo at: .github/workflows/flutter-android-release.yml
+#
+# This workflow demonstrates how to use the tag-driven CI scripts from
+# the sunnydodti/workflows repo.
+#
+# Key points:
+# - Triggers on Git tag push (e.g., v1.0.0, v1.2.3)
+# - Checks out workflows repo at android branch for stable, versioned scripts
+# - Parses the pushed tag to get version, flavor, build number
+# - Signs and renames APK with version from tag
+# - Creates GitHub Release with prerelease: false for stable tags
+#
+# Note: APK build is handled separately - the workflow assumes the APK
+# has already been built or uses a different build mechanism.
+
+name: "Android Stable Release"
+
+on:
+  push:
+    tags:
+      - "v*"           # stable: v1.0.0, v1.2.3
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      FLUTTER_BASE: "."           # set per app: "." or "authenticator" or "expense_tracker"
+      MAIN_FILE: "main.dart"
+
+    steps:
+      - name: "Clone app repository"
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # checks out the pushed tag
+
+      - name: "Checkout workflows repo (android scripts)"
+        uses: actions/checkout@v4
+        with:
+          repository: sunnydodti/workflows
+          token: ${{ secrets.BUILD_INFO_TOKEN }}
+          path: workflows
+          ref: android                      # pinned to android branch for stability
+
+      - name: "Parse tag version and flavor"
+        run: |
+          chmod +x workflows/scripts/android/parse-tag.sh
+          workflows/scripts/android/parse-tag.sh "${{ github.ref_name }}"
+        # Outputs: APP_VERSION, BUILD_NUMBER, FLAVOR, APK_SUFFIX, IS_PRERELEASE
+
+      - name: "Set up Java"
+        uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: "temurin"
+
+      - name: "Set up Flutter"
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: "${{ env.FLUTTER_BASE }}/pubspec.yaml"
+
+      - name: "Setup Android SDK"
+        run: |
+          chmod +x workflows/scripts/android/setup-android-sdk.sh
+          workflows/scripts/android/setup-android-sdk.sh
+
+      - name: "Build APK"
+        run: |
+          chmod +x workflows/scripts/flutter/android/build-apk.sh
+          workflows/scripts/flutter/android/build-apk.sh "$FLUTTER_BASE" "$FLAVOR" "$MAIN_FILE" "$APP_VERSION" "$BUILD_NUMBER"
+
+      - name: "Decode keystore"
+        env:
+          KEYSTORE_PATH: "${{ github.workspace }}/keystore.jks"
+        run: |
+          echo "${{ secrets.KEYSTORE }}" | base64 --decode > "$KEYSTORE_PATH"
+
+      - name: "Sign APK"
+        env:
+          KEYSTORE_PATH: "${{ github.workspace }}/keystore.jks"
+        run: |
+          chmod +x workflows/scripts/android/sign-apk.sh
+          workflows/scripts/android/sign-apk.sh "$FLUTTER_BASE" "$APK_SUFFIX" "${{ secrets.KEYSTORE_PASSWORD }}" "${{ secrets.KEY_ALIAS }}" "${{ secrets.KEY_PASSWORD }}"
+
+      - name: "Rename APK"
+        run: |
+          chmod +x workflows/scripts/android/rename-apk.sh
+          workflows/scripts/android/rename-apk.sh "$FLUTTER_BASE" "${{ vars.APP_NAME }}" "$APK_SUFFIX" "$APP_VERSION"
+        # Renames to: expense-tracker_1.0.0_arm64-v8a-release.apk (no flavor suffix for stable release)
+
+      - name: "Create Release"
+        uses: ncipollo/release-action@v1
+        with:
+          artifacts: "${{ env.FLUTTER_BASE }}/build/app/outputs/flutter-apk/*.apk"
+          tag: "${{ github.ref_name }}"
+          prerelease: false   # stable release, no suffix
+          token: ${{ secrets.RELEASE_TOKEN }}

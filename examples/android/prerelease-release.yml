@@ -1,0 +1,100 @@
+# Example: Android Pre-release Workflow
+# Place this in your app repo at: .github/workflows/flutter-android-prerelease.yml
+#
+# This workflow demonstrates pre-release builds triggered by tags with
+# suffixes like -alpha, -dev, -beta, -rc.
+#
+# Key point: The tag suffix determines the prerelease status.
+# - Tags without suffix (e.g., v1.0.0) → prerelease: false (stable release)
+# - Tags with -alpha, -dev, -beta, -rc suffixes → prerelease: true
+# - The parse-tag.sh script extracts the flavor from the suffix automatically.
+#
+# Example tags and their behavior:
+#   v1.0.0          → stable, version 1.0.0, flavor=stable, prerelease: false, APK_SUFFIX=""
+#   v1.0.0-alpha    → pre-release, version 1.0.0-alpha, flavor=alpha, prerelease: true, APK_SUFFIX="-alpha"
+#   v1.0.0-dev      → pre-release, version 1.0.0-dev, flavor=dev, prerelease: true, APK_SUFFIX="-dev"
+#   v1.0.0-beta     → pre-release, version 1.0.0-beta, flavor=beta, prerelease: true, APK_SUFFIX="-beta"
+#   v1.0.0-rc.1     → pre-release, version 1.0.0-rc.1, flavor=rc, prerelease: true, APK_SUFFIX="-rc"
+
+name: "Android Pre-release"
+
+on:
+  push:
+    tags:
+      - "v*"                           # all tags starting with v
+      - "v[0-9]+.[0-9]+.[0-9]+-*-*"   # pre-release suffixes: -alpha, -dev, -beta, -rc
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      FLUTTER_BASE: "authenticator"    # set per app Flutter base folder
+      MAIN_FILE: "main.dart"
+
+    steps:
+      - name: "Clone app repository"
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: "Checkout workflows repo (android scripts)"
+        uses: actions/checkout@v4
+        with:
+          repository: sunnydodti/workflows
+          token: ${{ secrets.BUILD_INFO_TOKEN }}
+          path: workflows
+          ref: android                      # pinned to android branch for stability
+
+      - name: "Parse tag version and flavor"
+        run: |
+          chmod +x workflows/scripts/android/parse-tag.sh
+          workflows/scripts/android/parse-tag.sh "${{ github.ref_name }}"
+        # Outputs: APP_VERSION, BUILD_NUMBER, FLAVOR, APK_SUFFIX, IS_PRERELEASE
+
+      - name: "Set up Java"
+        uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: "temurin"
+
+      - name: "Set up Flutter"
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: "${{ env.FLUTTER_BASE }}/pubspec.yaml"
+
+      - name: "Setup Android SDK"
+        run: |
+          chmod +x workflows/scripts/android/setup-android-sdk.sh
+          workflows/scripts/android/setup-android-sdk.sh
+
+      - name: "Build APK"
+        run: |
+          chmod +x workflows/scripts/flutter/android/build-apk.sh
+          workflows/scripts/flutter/android/build-apk.sh "$FLUTTER_BASE" "$FLAVOR" "$MAIN_FILE" "$APP_VERSION" "$BUILD_NUMBER"
+
+      - name: "Decode keystore"
+        env:
+          KEYSTORE_PATH: "${{ github.workspace }}/keystore.jks"
+        run: |
+          echo "${{ secrets.KEYSTORE }}" | base64 --decode > "$KEYSTORE_PATH"
+
+      - name: "Sign APK"
+        env:
+          KEYSTORE_PATH: "${{ github.workspace }}/keystore.jks"
+        run: |
+          chmod +x workflows/scripts/android/sign-apk.sh
+          workflows/scripts/android/sign-apk.sh "$FLUTTER_BASE" "$APK_SUFFIX" "${{ secrets.KEYSTORE_PASSWORD }}" "${{ secrets.KEY_ALIAS }}" "${{ secrets.KEY_PASSWORD }}"
+
+      - name: "Rename APK"
+        run: |
+          chmod +x workflows/scripts/android/rename-apk.sh
+          workflows/scripts/android/rename-apk.sh "$FLUTTER_BASE" "${{ vars.APP_NAME }}" "$APK_SUFFIX" "$APP_VERSION"
+
+      - name: "Create Release (pre-release)"
+        uses: ncipollo/release-action@v1
+        with:
+          artifacts: "${{ env.FLUTTER_BASE }}/build/app/outputs/flutter-apk/*.apk"
+          tag: "${{ github.ref_name }}"
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}   # always true for dev/alpha/beta tags
+          token: ${{ secrets.RELEASE_TOKEN }}
